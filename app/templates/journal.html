@@ -1,0 +1,316 @@
+{% extends "base.html" %}
+{% block title %}Trade Journal{% endblock %}
+{% block content %}
+<script src="https://unpkg.com/lightweight-charts/dist/lightweight-charts.standalone.production.js"></script>
+
+<div id="chartModal" class="modal">
+    <div class="modal-content" style="width: 95%; max-width: 1400px;">
+        <span class="close-btn" onclick="closeModal()">&times;</span>
+        <h3 id="modalTitle">Trade Analysis</h3>
+        <div class="chart-flex">
+            <div class="chart-box">
+                <h4>5-Minute Execution</h4>
+                <div id="chart5m" class="chart-canvas"></div>
+            </div>
+            <div class="chart-box">
+                <h4>Daily Context (3 Months)</h4>
+                <div id="chartDaily" class="chart-canvas"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<section class="journal-view">
+    <div class="header-row">
+        <h3>Trade Journal</h3>
+        <div class="view-toggle">
+            <a href="/journal?view=individual" class="mini-btn {% if view == 'individual' %}active{% endif %}">Fills</a>
+            <a href="/journal?view=grouped" class="mini-btn {% if view == 'grouped' %}active{% endif %}">Daily Session</a>
+            <a href="/journal?view=completed" class="mini-btn {% if view == 'completed' %}active{% endif %}">Completed Trades</a>
+        </div>
+    </div>
+
+    {% if view == 'individual' %}
+    <p>Viewing all discrete executions stored in the vault.</p>
+    <table>
+        <thead>
+            <tr>
+                <th>Time (ET)</th>
+                <th>Symbol</th>
+                <th>Side</th>
+                <th>Price</th>
+                <th>Qty</th>
+                <th>Net $</th>
+                <th>Notes</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for trade in trades %}
+            <tr>
+                <td class="timestamp">{{ trade.timestamp|format_datetime_et }}</td>
+                <td class="symbol"><strong>{{ trade.symbol }}</strong></td>
+                <td class="side-{{ trade.side.lower() }}">{{ trade.instruction }} ({{ trade.side }})</td>
+                <td>${{ trade.price|round(4) }}</td>
+                <td>{{ trade.quantity }}</td>
+                <td class="{% if trade.net_amount > 0 %}side-buy{% else %}side-sell{% endif %}">
+                    ${{ trade.net_amount|round(2) }}
+                </td>
+                <td class="notes-cell">
+                    <form action="/journal/note/{{ trade.id }}" method="post" class="notes-form">
+                        <input type="text" name="notes" value="{{ trade.notes or '' }}" placeholder="Add note...">
+                        <button type="submit" class="mini-btn">Save</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+            {% if not trades %}
+            <tr>
+                <td colspan="7" class="empty-state">No trade fills found. Click "Sync Fills" to pull data from Schwab.</td>
+            </tr>
+            {% endif %}
+        </tbody>
+    </table>
+
+    {% elif view == 'grouped' %}
+    <p>Viewing executions grouped by Ticker and Day (ET).</p>
+    <table>
+        <thead>
+            <tr>
+                <th>Date (ET)</th>
+                <th>Symbol</th>
+                <th>Sides</th>
+                <th>Avg Price</th>
+                <th>Total Qty</th>
+                <th># Fills</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for group in grouped_trades %}
+            <tr>
+                <td>{{ group.date }}</td>
+                <td><strong>{{ group.symbol }}</strong></td>
+                <td>{{ group.side_display }}</td>
+                <td>${{ group.avg_price|round(4) }}</td>
+                <td>{{ group.total_qty }}</td>
+                <td>{{ group.fills_count }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    {% else %}
+    <p>Viewing round-trip trades (Fills grouped from OPEN to CLOSE).</p>
+    <table>
+        <thead>
+            <tr>
+                <th onclick="sortTable(0)" class="sortable">Entry ↕</th>
+                <th onclick="sortTable(1)" class="sortable">Symbol ↕</th>
+                <th onclick="sortTable(2)" class="sortable">Qty ↕</th>
+                <th onclick="sortTable(3)" class="sortable">Duration ↕</th>
+                <th onclick="sortTable(4)" class="sortable">P&L $ ↕</th>
+                <th onclick="sortTable(5)" class="sortable">P&L % ↕</th>
+                <th>Chart</th>
+            </tr>
+        </thead>
+        <tbody id="completedTradesBody">
+            {% for rt in completed_trades %}
+            <tr>
+                <td data-value="{{ rt.entry_time.isoformat() }}">{{ rt.entry_time|format_datetime_et }}</td>
+                <td><strong>{{ rt.symbol }}</strong></td>
+                <td>{{ rt.total_qty }}</td>
+                <td data-value="{{ rt.duration }}">{{ rt.duration }}</td>
+                <td class="{% if rt.pnl >= 0 %}side-buy{% else %}side-sell{% endif %}" data-value="{{ rt.pnl }}">
+                    ${{ "{:,.2f}".format(rt.pnl) }}
+                </td>
+                <td class="{% if rt.pnl >= 0 %}side-buy{% else %}side-sell{% endif %}" data-value="{{ rt.pnl_percent }}">
+                    {{ rt.pnl_percent|round(2) }}%
+                </td>
+                <td>
+                    <button class="mini-btn" onclick="showChart('{{ rt.symbol }}', '{{ rt.entry_time.isoformat() }}', '{{ rt.exit_time.isoformat() }}')">📈 View</button>
+                </td>
+            </tr>
+            {% endfor %}
+            {% if not completed_trades %}
+            <tr>
+                <td colspan="7" class="empty-state">No completed round-trip trades found in 2026.</td>
+            </tr>
+            {% endif %}
+        </tbody>
+    </table>
+    {% endif %}
+</section>
+
+<script>
+function createBaseChart(containerId) {
+    const container = document.getElementById(containerId);
+    container.innerHTML = '';
+    const chartOptions = {
+        width: container.clientWidth,
+        height: 450,
+        layout: {
+            background: { type: LightweightCharts.ColorType.Solid, color: '#1e1e1e' },
+            textColor: '#e0e0e0',
+        },
+        grid: {
+            vertLines: { color: '#333' },
+            horzLines: { color: '#333' },
+        },
+        timeScale: {
+            timeVisible: true,
+            secondsVisible: false,
+        },
+    };
+    const chart = LightweightCharts.createChart(container, chartOptions);
+    
+    const candleSeries = chart.addSeries(LightweightCharts.CandlestickSeries, {
+        upColor: '#4caf50',
+        downColor: '#f44336',
+        borderVisible: false,
+        wickUpColor: '#4caf50',
+        wickDownColor: '#f44336',
+    });
+
+    const volumeSeries = chart.addSeries(LightweightCharts.HistogramSeries, {
+        color: '#26a69a',
+        priceFormat: { type: 'volume' },
+        priceScaleId: 'volume', // Use a separate scale ID
+    });
+
+    // Configure volume scale margins and hide it
+    chart.priceScale('volume').applyOptions({
+        scaleMargins: { top: 0.8, bottom: 0 },
+        visible: false, // Don't show the volume scale axis
+    });
+
+    return { chart, candleSeries, volumeSeries };
+}
+
+async function showChart(symbol, entryTime, exitTime) {
+    document.getElementById('modalTitle').innerText = `${symbol} Trade Analysis`;
+    document.getElementById('chartModal').style.display = 'block';
+    
+    // Initialize both charts
+    const chart5m = createBaseChart('chart5m');
+    const chartDaily = createBaseChart('chartDaily');
+
+    // Setup 5m Data (Window around trade)
+    fetch(`/api/history/${symbol}?start=${entryTime}&end=${exitTime}&freq_type=minute&freq=5`)
+        .then(res => res.json())
+        .then(data => {
+            if (data.candles && data.candles.length > 0) {
+                chart5m.candleSeries.setData(data.candles);
+                chart5m.volumeSeries.setData(data.candles.map(c => ({
+                    time: c.time,
+                    value: c.volume,
+                    color: c.close >= c.open ? 'rgba(76, 175, 80, 0.5)' : 'rgba(244, 67, 54, 0.5)'
+                })));
+                
+                const markers = [
+                    { time: Math.floor(new Date(entryTime).getTime() / 1000), position: 'belowBar', color: '#2196f3', shape: 'arrowUp', text: 'Entry' },
+                    { time: Math.floor(new Date(exitTime).getTime() / 1000), position: 'aboveBar', color: '#ffeb3b', shape: 'arrowDown', text: 'Exit' }
+                ];
+                LightweightCharts.createSeriesMarkers(chart5m.candleSeries, markers);
+                chart5m.chart.timeScale().fitContent();
+            }
+        });
+
+    // Setup Daily Data (Last 3 Months)
+    const endDaily = new Date();
+    const startDaily = new Date();
+    startDaily.setMonth(startDaily.getMonth() - 3);
+
+    fetch(`/api/history/${symbol}?start=${startDaily.toISOString()}&end=${endDaily.toISOString()}&freq_type=daily&freq=1`)
+        .then(res => res.json())
+        .then(data => {
+            if (data.candles && data.candles.length > 0) {
+                chartDaily.candleSeries.setData(data.candles);
+                chartDaily.volumeSeries.setData(data.candles.map(c => ({
+                    time: c.time,
+                    value: c.volume,
+                    color: c.close >= c.open ? 'rgba(76, 175, 80, 0.5)' : 'rgba(244, 67, 54, 0.5)'
+                })));
+                
+                // Add marker for the trade day on the daily chart
+                const tradeDayTs = Math.floor(new Date(entryTime).setHours(0,0,0,0) / 1000);
+                LightweightCharts.createSeriesMarkers(chartDaily.candleSeries, [
+                    { time: tradeDayTs, position: 'belowBar', color: '#fff', shape: 'circle', text: 'Trade' }
+                ]);
+                chartDaily.chart.timeScale().fitContent();
+            }
+        });
+}
+
+function closeModal() {
+    document.getElementById('chartModal').style.display = 'none';
+}
+
+window.onclick = function(event) {
+    if (event.target == document.getElementById('chartModal')) {
+        closeModal();
+    }
+}
+
+function sortTable(n) {
+    const table = document.querySelector(".journal-view table");
+    let rows, switching, i, x, y, shouldSwitch, dir, switchcount = 0;
+    switching = true;
+    dir = "asc"; 
+    
+    while (switching) {
+        switching = false;
+        rows = table.rows;
+        for (i = 1; i < (rows.length - 1); i++) {
+            shouldSwitch = false;
+            x = rows[i].getElementsByTagName("TD")[n];
+            y = rows[i + 1].getElementsByTagName("TD")[n];
+            
+            // Use data-value attribute if present for numerical/date sorting
+            let xVal = x.getAttribute("data-value") || x.innerText.toLowerCase();
+            let yVal = y.getAttribute("data-value") || y.innerText.toLowerCase();
+            
+            // Try to parse as numbers if possible
+            if (!isNaN(parseFloat(xVal)) && isFinite(xVal)) xVal = parseFloat(xVal);
+            if (!isNaN(parseFloat(yVal)) && isFinite(yVal)) yVal = parseFloat(yVal);
+
+            if (dir == "asc") {
+                if (xVal > yVal) {
+                    shouldSwitch = true;
+                    break;
+                }
+            } else if (dir == "desc") {
+                if (xVal < yVal) {
+                    shouldSwitch = true;
+                    break;
+                }
+            }
+        }
+        if (shouldSwitch) {
+            rows[i].parentNode.insertBefore(rows[i + 1], rows[i]);
+            switching = true;
+            switchcount ++;      
+        } else {
+            if (switchcount == 0 && dir == "asc") {
+                dir = "desc";
+                switching = true;
+            }
+        }
+    }
+}
+</script>
+
+<style>
+.sortable { cursor: pointer; user-select: none; transition: background 0.2s; }
+.sortable:hover { background: #333; }
+.chart-flex { display: flex; gap: 20px; flex-wrap: wrap; }
+.chart-box { flex: 1; min-width: 450px; background: #121212; padding: 10px; border-radius: 4px; }
+.chart-canvas { width: 100%; height: 450px; }
+.modal { display: none; position: fixed; z-index: 1000; left: 0; top: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); }
+.modal-content { background: #1e1e1e; margin: 5% auto; padding: 20px; border: 1px solid #444; width: 80%; border-radius: 8px; }
+.close-btn { float: right; font-size: 28px; cursor: pointer; color: #aaa; }
+.close-btn:hover { color: #fff; }
+.header-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.view-toggle { background: #000; padding: 4px; border-radius: 6px; }
+.view-toggle a { margin: 0 4px; border: none; }
+.mini-btn.active { background-color: var(--accent); color: #fff; font-weight: bold; }
+</style>
+{% endblock %}

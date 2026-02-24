@@ -1,0 +1,173 @@
+{% extends "base.html" %}
+{% block title %}Dashboard - Account Overview{% endblock %}
+{% block content %}
+<section class="dashboard-grid">
+    <div class="card balance-card">
+        <h3>Account Balances</h3>
+        <div class="balance-details">
+            <p><strong>Total Equity:</strong> <span class="amount">${{ "{:,.2f}".format(balances.equity|default(0, true)) }}</span></p>
+            <p><strong>Cash:</strong> <span class="amount">${{ "{:,.2f}".format(balances.cashBalance|default(0, true)) }}</span></p>
+            <p><strong>Total Cash Invested:</strong> <span class="amount">${{ "{:,.2f}".format(total_invested) }}</span></p>
+            <p><strong>Percentage Invested:</strong> <span class="amount">{{ invested_pct|round(2) }}%</span></p>
+            <p><strong>Margin:</strong> <span class="amount">${{ "{:,.2f}".format(balances.marginBalance|default(0, true)) }}</span></p>
+            <p><strong>Buying Power:</strong> <span class="amount">${{ "{:,.2f}".format(balances.buyingPower|default(0, true)) }}</span></p>
+        </div>
+        <div style="margin-top: 20px;">
+            <button class="panic-btn" onclick="panicCloseAll()">🔴 CLOSE ALL POSITIONS</button>
+        </div>
+    </div>
+    <div class="card positions-card">
+        <h3>Current Positions</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th onclick="sortTable(0)" class="sortable">Symbol ↕</th>
+                    <th onclick="sortTable(1)" class="sortable">Qty ↕</th>
+                    <th onclick="sortTable(2)" class="sortable">Avg Price ↕</th>
+                    <th onclick="sortTable(3)" class="sortable">Mkt Value ↕</th>
+                    <th onclick="sortTable(4)" class="sortable">Mkt Val (K) ↕</th>
+                    <th onclick="sortTable(5)" class="sortable" title="Exposure is the percentage of your total account equity tied up in this single position. High exposure indicates higher risk concentration.">Exposure % ℹ️ ↕</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for pos in positions %}
+                <tr class="{% if pos.risk_warning %}warning-row{% endif %}">
+                    <td><strong>{{ pos.symbol }}</strong></td>
+                    <td data-value="{{ pos.quantity }}">{{ "{:,}".format(pos.quantity|int) }}</td>
+                    <td data-value="{{ pos.average_price }}">${{ "{:,.2f}".format(pos.average_price) }}</td>
+                    <td data-value="{{ pos.market_value }}">${{ "{:,.2f}".format(pos.market_value) }}</td>
+                    <td data-value="{{ pos.market_value }}">{{ (pos.market_value / 1000)|round(1) }}K</td>
+                    <td class="{% if pos.risk_warning %}text-danger{% endif %}" data-value="{{ pos.concentration }}" title="Exposure is the percentage of your total account equity tied up in this single position.">
+                        {{ pos.concentration|round(2) }}% 
+                        {% if pos.risk_warning %}⚠️{% endif %}
+                    </td>
+                    <td>
+                        <button class="mini-btn danger-btn" onclick="closePosition('{{ pos.symbol }}')">Close</button>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<script>
+async function panicCloseAll() {
+    if (!confirm("⚠️ DANGER: This will place MARKET orders to close EVERY open position immediately. Are you sure?")) {
+        return;
+    }
+    
+    const btn = event.target;
+    const originalText = btn.innerText;
+    btn.innerText = "LIQUIDATING...";
+    btn.disabled = true;
+    
+    try {
+        const response = await fetch('/api/close-all', { method: 'POST' });
+        const data = await response.json();
+        
+        if (data.status === 'success') {
+            const results = data.results.map(r => `${r.symbol}: ${r.status}`).join('\n');
+            alert("Liquidation Orders Placed:\n" + (results || "No open positions found."));
+            window.location.reload();
+        } else {
+            alert("Error: " + data.message);
+        }
+    } catch (err) {
+        console.error(err);
+        alert("An error occurred during liquidation.");
+    } finally {
+        btn.innerText = originalText;
+        btn.disabled = false;
+    }
+}
+
+async function closePosition(symbol) {
+    if (!confirm(`Are you sure you want to CLOSE your entire position in ${symbol}?`)) {
+        return;
+    }
+    
+    try {
+        const response = await fetch(`/api/close-position/${symbol}`, { method: 'POST' });
+        const data = await response.json();
+        
+        if (data.status === 'success') {
+            alert(`Liquidation order placed for ${symbol}.`);
+            window.location.reload();
+        } else {
+            alert("Error: " + data.message);
+        }
+    } catch (err) {
+        console.error(err);
+        alert(`An error occurred while closing ${symbol}.`);
+    }
+}
+
+function sortTable(n) {
+    const table = document.querySelector(".positions-card table");
+    let rows, switching, i, x, y, shouldSwitch, dir, switchcount = 0;
+    switching = true;
+    dir = "asc"; 
+    
+    while (switching) {
+        switching = false;
+        rows = table.rows;
+        for (i = 1; i < (rows.length - 1); i++) {
+            shouldSwitch = false;
+            x = rows[i].getElementsByTagName("TD")[n];
+            y = rows[i + 1].getElementsByTagName("TD")[n];
+            
+            let xVal = x.getAttribute("data-value") || x.innerText.toLowerCase();
+            let yVal = y.getAttribute("data-value") || y.innerText.toLowerCase();
+            
+            if (!isNaN(parseFloat(xVal)) && isFinite(xVal)) xVal = parseFloat(xVal);
+            if (!isNaN(parseFloat(yVal)) && isFinite(yVal)) yVal = parseFloat(yVal);
+
+            if (dir == "asc") {
+                if (xVal > yVal) {
+                    shouldSwitch = true;
+                    break;
+                }
+            } else if (dir == "desc") {
+                if (xVal < yVal) {
+                    shouldSwitch = true;
+                    break;
+                }
+            }
+        }
+        if (shouldSwitch) {
+            rows[i].parentNode.insertBefore(rows[i + 1], rows[i]);
+            switching = true;
+            switchcount ++;      
+        } else {
+            if (switchcount == 0 && dir == "asc") {
+                dir = "desc";
+                switching = true;
+            }
+        }
+    }
+}
+</script>
+
+<style>
+.sortable { cursor: pointer; user-select: none; transition: background 0.2s; white-space: nowrap; }
+.sortable:hover { background: #333; }
+.danger-btn { background-color: #d32f2f !important; }
+.danger-btn:hover { background-color: #b71c1c !important; }
+.panic-btn {
+    width: 100%;
+    padding: 15px;
+    background-color: #d32f2f;
+    color: white;
+    border: none;
+    border-radius: 6px;
+    font-weight: bold;
+    cursor: pointer;
+    font-size: 14px;
+    transition: background 0.2s;
+}
+.panic-btn:hover { background-color: #b71c1c; }
+.panic-btn:disabled { background-color: #666; cursor: not-allowed; }
+</style>
+{% endblock %}

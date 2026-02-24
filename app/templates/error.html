@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Error{% endblock %}
+{% block content %}
+<div class="card" style="text-align: center; margin-top: 50px;">
+    <h2 style="color: var(--sell-color);">Access Error</h2>
+    <p>{{ message }}</p>
+    <a href="/" class="mini-btn" style="padding: 10px 20px; display: inline-block; margin-top: 20px;">Try Again</a>
+</div>
+{% endblock %}

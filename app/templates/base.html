@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Trader Dashboard{% endblock %}</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body class="dark-mode">
+    <nav>
+        <div class="container">
+            <span class="logo">JOURNAL V2</span>
+            <ul>
+                <li><a href="/">Dashboard</a></li>
+                <li><a href="/journal">Journal</a></li>
+                <li><button onclick="syncData()">Sync Fills</button></li>
+            </ul>
+        </div>
+    </nav>
+    <main class="container">
+        {% block content %}{% endblock %}
+    </main>
+    <script>
+        async function syncData() {
+            const btn = event.target;
+            btn.innerText = "Syncing...";
+            try {
+                const response = await fetch('/sync', { method: 'POST' });
+                const data = await response.json();
+                if (data.status === 'success') {
+                    alert(`Sync successful! ${data.new_fills} new fills added.`);
+                    window.location.reload();
+                } else {
+                    alert('Sync failed: ' + data.message);
+                }
+            } catch (err) {
+                console.error(err);
+                alert('An error occurred during sync.');
+            } finally {
+                btn.innerText = "Sync Fills";
+            }
+        }
+    </script>
+</body>
+</html>

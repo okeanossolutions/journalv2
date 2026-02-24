@@ -1,0 +1,21 @@
+# Private data
+.env
+tokens.json
+*.db
+server*.log
+
+# Chart Data (Ignore all except one example)
+app/static/PDATA/*
+!app/static/PDATA/GLW_daily_1763988459.csv
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+env/
+
+# IDEs
+.vscode/
+.idea/
