@@ -216,12 +216,20 @@ async def close_all():
 
 @app.post("/api/close-position/{symbol}")
 async def close_position(symbol: str):
-    if not schwab_service: raise HTTPException(status_code=400, detail="Schwab service not initialized")
+    """Liquidate a specific position immediately."""
+    print(f"!!! ACTION !!! REQUEST TO CLOSE POSITION: {symbol}")
+    if not schwab_service: 
+        print("ERROR: Schwab service NOT INITIALIZED")
+        raise HTTPException(status_code=400, detail="Schwab service not initialized")
+    
     accounts = schwab_service.get_account_numbers()
     if accounts:
         account_hash = accounts[0]['hashValue']
+        print(f"DEBUG: Found account hash, proceeding to close {symbol}")
         result = schwab_service.close_single_position(account_hash, symbol)
+        print(f"DEBUG: Close position result: {result}")
         return result
+    print("ERROR: No Schwab account found")
     return {"status": "error", "message": "No account found"}
 
 @app.post("/sync")

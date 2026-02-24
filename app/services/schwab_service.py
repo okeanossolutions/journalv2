@@ -133,6 +133,71 @@ class SchwabService:
             print(f"Error in schwab_service.get_price_history: {e}")
             return {"candles": []}
 
+    def close_single_position(self, account_hash: str, symbol: str):
+        """Places a market order to flatten a specific symbol."""
+        try:
+            print(f"DEBUG: Service attempting to close {symbol}")
+            account_obj = self.get_account_details(account_hash)
+            # Access raw_data from the Account object
+            details = account_obj.raw_data if hasattr(account_obj, 'raw_data') else account_obj
+            positions = details.get("securitiesAccount", {}).get("positions", [])
+            
+            target_pos = next((p for p in positions if p.get("instrument", {}).get("symbol") == symbol), None)
+            if not target_pos:
+                print(f"ERROR: Position for {symbol} not found.")
+                return {"status": "error", "message": f"Position {symbol} not found."}
+
+            long_qty = target_pos.get("longQuantity", 0)
+            short_qty = target_pos.get("shortQuantity", 0)
+            
+            instruction = "SELL" if long_qty > 0 else "BUY_TO_COVER" if short_qty > 0 else None
+            quantity = long_qty if long_qty > 0 else short_qty
+
+            if not instruction or quantity == 0:
+                return {"status": "error", "message": "Invalid quantity or instruction."}
+
+            order_payload = {
+                "orderType": "MARKET",
+                "session": "NORMAL",
+                "duration": "DAY",
+                "orderStrategyType": "SINGLE",
+                "orderLegCollection": [
+                    {
+                        "instruction": instruction,
+                        "quantity": quantity,
+                        "instrument": {
+                            "symbol": symbol,
+                            "assetType": "EQUITY"
+                        }
+                    }
+                ]
+            }
+            print(f"DEBUG: Placing MARKET order for {symbol} | Qty: {quantity}")
+            # Schwab API returns an empty body on successful order placement (201 Created)
+            # The library returns {} in this case.
+            resp = self.place_order(account_hash, order_payload)
+            print(f"DEBUG: Schwab response: {resp}")
+            
+            # If place_order didn't raise an exception, it's a success even if resp is {}
+            return {"status": "success", "symbol": symbol}
+        except Exception as e:
+            print(f"EXCEPTION in close_single_position: {e}")
+            return {"status": "error", "message": str(e)}
+
+    def close_all_positions(self, account_hash: str):
+        """Fetches all positions and places market orders to close them."""
+        print("DEBUG: Service attempting to CLOSE ALL POSITIONS")
+        account_obj = self.get_account_details(account_hash)
+        details = account_obj.raw_data if hasattr(account_obj, 'raw_data') else account_obj
+        positions = details.get("securitiesAccount", {}).get("positions", [])
+        
+        results = []
+        for pos in positions:
+            symbol = pos.get("instrument", {}).get("symbol")
+            res = self.close_single_position(account_hash, symbol)
+            results.append(res)
+        return results
+
     def place_order(self, account_hash: str, order_payload: Dict[str, Any]):
         """Places an order through Schwab API."""
         try:
